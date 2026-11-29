@@ -1,15 +1,15 @@
 [package]
 authors = ["Elad Karako <eladkarako@gmail.com>"]
 categories = ["command-line-utilities", "windows"]
-description = "close current desktop safely. moving running programs to another desktop. until only one desktop left. uses WIN+CTRL+F4 in interactive user session."
-documentation = "https://github.com/eladkarako/close_virtual_desktop_win#readme"
+description = "extracts a value from binary file VersionInfo-StringFileInfo section. it supports multiple languages (native and MUI)."
+documentation = "https://github.com/eladkarako/versioninfo_extract#readme"
 edition = "2024"
-homepage = "https://github.com/eladkarako/close_virtual_desktop_win"
+homepage = "https://github.com/eladkarako/versioninfo_extract"
 keywords = ["windows", "virtual-desktop", "cli"]
 license = "MIT"
 name = "versioninfo_extract"
 readme = "README.md"
-repository = "https://github.com/eladkarako/close_virtual_desktop_win"
+repository = "https://github.com/eladkarako/versioninfo_extract"
 rust-version = "1.93.0"
 version = "26.11.29"
 
@@ -17,6 +17,7 @@ version = "26.11.29"
 
 [target.'cfg(all(target_os="windows"))'.dependencies]
 anyhow = { version = "1.0.105" }
+clap = { version = "4.6.10", default-features = false, features = ["derive", "std", "help"] }
 
 [target.x86_64-pc-windows-msvc.build-dependencies]
 toml = "1.2.3"
