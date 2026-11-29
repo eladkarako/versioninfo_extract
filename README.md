@@ -69,7 +69,7 @@ echo %LATEST_RELEASE_VERSION%
 ```
 
 
-That solves "what is the latest version", but not "what version do I already have on disk". The AutoHotkey executables (`AutoHotkey32.exe`, `AutoHotkey64.exe`) have no `--version` switch. They do, however, carry a `VersionInfo` resource with `FileVersion` and `ProductVersion` in their `StringFileInfo` block. Normally that gets read by hand with ResourceHacker, or through the Explorer Properties dialog (which is limited, it doesn't shows `comments` for example).
+That solves "what is the latest version", but not "what version do I already have on disk". The AutoHotkey executables (`AutoHotkey32.exe`, `AutoHotkey64.exe`) have no `--version` switch. They do, however, carry a `VersionInfo` resource with `FileVersion` and `ProductVersion` in their `StringFileInfo` block. Normally that gets read by hand with ResourceHacker (https://angusj.com/resourcehacker/), or through the Explorer Properties dialog (which is limited, it doesn't shows `comments` for example).
 
 <img src="resources/logos/resourcehacker.png" />
 
