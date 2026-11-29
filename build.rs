@@ -130,7 +130,7 @@ fn set_windows_resources(
     );
 
     res.compile()
-       .expect("Failed to compile Windows resources");
+        .expect("Failed to compile Windows resources");
 }
 
 #[cfg(target_os = "windows")]
