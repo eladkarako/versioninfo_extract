@@ -71,6 +71,7 @@ struct Translation {
     language_id: u16,
     code_page: u16,
     language_name: String,
+    language_tag: String,
     value: String,
     mode: RetrievalMode,
 }
@@ -269,10 +270,15 @@ fn collect_rows(
                                 pair.language_id
                             )
                         })?;
+                let language_tag =
+                    bindings::locale_name(pair.language_id)
+                        .unwrap_or_default();
+
                 rows.push(Translation {
                     language_id: pair.language_id,
                     code_page: pair.code_page,
                     language_name,
+                    language_tag,
                     value,
                     mode,
                 });
@@ -323,6 +329,7 @@ fn is_preferred(
             .iter()
             .any(|name| {
                 name.eq_ignore_ascii_case(&row.language_name)
+                    || name.eq_ignore_ascii_case(&row.language_tag)
             })
 }
 
@@ -418,7 +425,7 @@ fn run() -> Result<u8> {
     }
     if args.query_multi_language {
         println!(
-            "is-prefered\tis-same-as-user\ttype\tcode\tlanguage-name\tvalue"
+            "is-prefered\tis-same-as-user\ttype\tcode\tlanguage-name\tlanguage-tag\tvalue"
         );
         let count = limit
             .unwrap_or(rows.len())
@@ -433,12 +440,13 @@ fn run() -> Result<u8> {
             let same_as_user =
                 user_languages.contains(&row.language_id);
             println!(
-                "{}\t{}\t{}\t{}\t{}\t{}",
+                "{}\t{}\t{}\t{}\t{}\t{}\t{}",
                 preferred,
                 same_as_user,
                 row.mode.label(),
                 row.language_id,
                 tsv_value(&row.language_name),
+                tsv_value(&row.language_tag),
                 tsv_value(&row.value),
             );
         }

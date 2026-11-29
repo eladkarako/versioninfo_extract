@@ -44,6 +44,15 @@ unsafe extern "system" {
         language_buffer: *mut u16,
         buffer_chars: *mut u32,
     ) -> i32;
+
+    #[link_name = "LCIDToLocaleName"]
+    fn raw_lcid_to_locale_name(
+        locale: u32,
+        name: *mut u16,
+        cch: i32,
+        flags: u32,
+    ) -> i32;
+
 }
 
 pub const FILE_VER_GET_LOCALISED: u32 = 0x01;
@@ -176,60 +185,76 @@ pub fn ver_query_value_w<'a>(
 }
 
 /// Returns the user's preferred UI language IDs.
-pub fn get_user_preferred_ui_language_ids() -> Result<Vec<u16>> {
-    let mut language_count = 0u32;
-    let mut buffer_chars = 0u32;
+pub const MUI_LANGUAGE_NAME: u32 = 0x08;
 
-    // SAFETY: the output pointers are valid; a null buffer requests the size.
-    let success = unsafe {
+pub fn get_user_preferred_ui_languages(
+    flag: u32
+) -> Result<Vec<String>> {
+    let mut count = 0u32;
+    let mut chars = 0u32;
+    let ok = unsafe {
         raw_get_user_preferred_ui_languages(
-            MUI_LANGUAGE_ID,
-            &mut language_count,
+            flag,
+            &mut count,
             ptr::null_mut(),
-            &mut buffer_chars,
+            &mut chars,
         )
     };
-
-    if success == 0 {
-        let error = io::Error::last_os_error();
-        // ERROR_INSUFFICIENT_BUFFER is expected for the size-query call.
-        if error.raw_os_error() != Some(122) {
-            return Err(error).context(
+    if ok == 0 {
+        let e = io::Error::last_os_error();
+        if e.raw_os_error() != Some(122) {
+            return Err(e).context(
                 "GetUserPreferredUILanguages size query failed",
             );
         }
     }
-
-    if buffer_chars == 0 {
+    if chars == 0 {
         return Ok(Vec::new());
     }
-
-    let mut buffer = vec![0u16; buffer_chars as usize];
-
-    // SAFETY: `buffer` has the size reported by the preceding API call.
-    let success = unsafe {
+    let mut buf = vec![0u16; chars as usize];
+    let ok = unsafe {
         raw_get_user_preferred_ui_languages(
-            MUI_LANGUAGE_ID,
-            &mut language_count,
-            buffer.as_mut_ptr(),
-            &mut buffer_chars,
+            flag,
+            &mut count,
+            buf.as_mut_ptr(),
+            &mut chars,
         )
     };
-
-    if success == 0 {
-        let error = io::Error::last_os_error();
-        return Err(error)
+    if ok == 0 {
+        return Err(io::Error::last_os_error())
             .context("GetUserPreferredUILanguages failed");
     }
-
-    Ok(buffer
-        .split(|&unit| unit == 0)
-        .filter(|part| !part.is_empty())
-        .filter_map(|part| {
-            let text = String::from_utf16_lossy(part);
-            u16::from_str_radix(&text, 16).ok()
-        })
+    Ok(buf
+        .split(|&u| u == 0)
+        .filter(|p| !p.is_empty())
+        .map(String::from_utf16_lossy)
         .collect())
+}
+
+pub fn get_user_preferred_ui_language_ids() -> Result<Vec<u16>> {
+    Ok(get_user_preferred_ui_languages(MUI_LANGUAGE_ID)?
+        .iter()
+        .filter_map(|s| u16::from_str_radix(s, 16).ok())
+        .collect())
+}
+
+pub fn get_user_preferred_ui_language_names() -> Result<Vec<String>>
+{
+    get_user_preferred_ui_languages(MUI_LANGUAGE_NAME)
+}
+
+pub fn locale_name(language_id: u16) -> Result<String> {
+    let mut buf = vec![0u16; 85];
+    let n = unsafe {
+        raw_lcid_to_locale_name(
+            u32::from(language_id),
+            buf.as_mut_ptr(),
+            buf.len() as i32,
+            0,
+        )
+    };
+    ensure!(n > 0, "LCIDToLocaleName failed");
+    Ok(String::from_utf16_lossy(&buf[..(n - 1) as usize]))
 }
 
 /// Gets the Windows display name for a language ID.
