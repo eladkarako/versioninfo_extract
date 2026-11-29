@@ -30,7 +30,7 @@ unsafe extern "system" {
     /// Wraps `GetFileVersionInfoSizeExW`. The `handle` out-parameter is
     /// documented as reserved by Windows and is ignored by this crate.
     ///
-    /// Returns `0` on failure. Call `GetLastError` (via [`io::Error::last_os_error`])
+    /// Returns `0` on failure. Call `GetLastError` (via [`std::io::Error::last_os_error`])
     /// to retrieve the reason.
     #[link_name = "GetFileVersionInfoSizeExW"]
     fn raw_get_file_version_info_size_ex_w(
@@ -112,7 +112,8 @@ unsafe extern "system" {
     /// Converts a legacy LCID into a BCP-47 locale name such as `en-US`.
     ///
     /// Wraps `LCIDToLocaleName`. `cch` is the capacity of `name` in UTF-16 code
-    /// units, including the terminating NUL.
+    /// units, including the terminating NUL (Strictly, `LCIDToLocaleName` takes a 32-bit LCID, 
+    /// and a 16-bit `LANGID` is only valid because its sort bits are zero).
     ///
     /// Returns the number of characters written, including the NUL, or `0` on failure.
     #[link_name = "LCIDToLocaleName"]
@@ -371,7 +372,7 @@ pub fn get_user_preferred_ui_languages(
 
     // No languages configured.
     if chars == 0 {
-        return Ok(Vec::new());
+        return Ok(Vec::new());  //Windows returns TRUE in that case.
     }
 
     // Data fetch: fill a buffer of the reported size.
@@ -400,8 +401,8 @@ pub fn get_user_preferred_ui_languages(
 
 /// Returns the current user's preferred UI languages as BCP-47 tags such as `en-US`.
 ///
-/// This is a convenience wrapper around [`get_user_preferred_ui_languages`] with
-/// [`MUI_LANGUAGE_NAME`].
+/// This is a convenience wrapper around [`get_user_preferred_ui_languages`]
+/// with [`MUI_LANGUAGE_NAME`].
 ///
 /// # Errors
 ///
@@ -417,9 +418,9 @@ pub fn get_user_preferred_ui_language_names() -> Result<Vec<String>>
 
 /// Converts a legacy language identifier (LCID-style `u16`) into a BCP-47 locale name.
 ///
-/// For example, `0x0409` becomes `en-US`. The buffer size of 85 is
-/// `LOCALE_NAME_MAX_LENGTH`, which is the largest possible locale name including
-/// the NUL.
+/// For example, `0x0409` becomes `en-US`.
+/// The buffer size of 85 is `LOCALE_NAME_MAX_LENGTH`, 
+/// which is the largest possible locale name including the NUL.
 ///
 /// # Errors
 ///
@@ -434,7 +435,7 @@ pub fn locale_name(language_id: u16) -> Result<String> {
             0,
         )
     };
-    ensure!(n > 0, "LCIDToLocaleName failed");
+    ensure!(n > 0, "LCIDToLocaleName failed: {}", io::Error::last_os_error());
 
     // `n` includes the NUL terminator, so the string is the first `n - 1` units.
     Ok(String::from_utf16_lossy(&buf[..(n - 1) as usize]))
@@ -459,9 +460,9 @@ pub fn ver_language_name_w(language_id: u16) -> Result<String> {
     } as usize;
     ensure!(
         length != 0,
-        "VerLanguageNameW returned no language name"
+        "VerLanguageNameW returned no language name: {}",
+        io::Error::last_os_error()
     );
-
     // Clamp to the buffer in case the reported length exceeds it, then stop at
     // the first NUL in case the API included a terminator in the count.
     let units = buffer[..length.min(buffer.len())]
