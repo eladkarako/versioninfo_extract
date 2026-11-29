@@ -64,14 +64,14 @@ The relevant Windows API surface is:
 
 The `Ex` variants accept two flags that matter for translated resources:
 
-| Flag | Value | Meaning |
-|---|---|---|
+| Flag                     | Value  | Meaning                                                      |
+|--------------------------|--------|--------------------------------------------------------------|
 | `FILE_VER_GET_LOCALISED` | `0x01` | Return the localised resources, including external MUI files |
-| `FILE_VER_GET_NEUTRAL` | `0x02` | Return the language-neutral resources embedded in the binary |
+| `FILE_VER_GET_NEUTRAL`   | `0x02` | Return the language-neutral resources embedded in the binary |
 
 This tool queries both and merges the results.
 
----
+<hr/>
 
 ## Features
 
@@ -83,20 +83,7 @@ This tool queries both and merges the results.
 - Validates UTF-16 strings, `VS_FIXEDFILEINFO` signatures, and buffer bounds, so a malformed binary produces an error rather than undefined behaviour.
 - Uses a worker thread for version resource collection and `panic = "abort"` in the release profile.
 
----
-
-## Supported platforms
-
-| Target | Status |
-|---|---|
-| `x86_64-pc-windows-msvc` | Supported |
-| `i686-pc-windows-msvc` | Supported |
-| `aarch64-pc-windows-msvc` | Supported |
-| Other OSes | Not supported (the crate is `#![cfg(windows)]`) |
-
-Minimum Rust version is **1.93.0**, edition **2024**.
-
----
+<hr/>
 
 ## Installation
 
@@ -106,6 +93,8 @@ Download the zip for your architecture from the latest release and extract `vers
 curl.exe --location --output versioninfo_extract.zip --url "https://github.com/eladkarako/versioninfo_extract/releases/latest/download/x86_64-pc-windows-msvc.zip"
 tar.exe -xf versioninfo_extract.zip
 ```
+
+<hr/>
 
 To build from source:
 
@@ -117,7 +106,20 @@ cargo build --release --target x86_64-pc-windows-msvc
 
 The release profile enables `lto = true`, `codegen-units = 1`, `opt-level = 3`, `strip = true`, and `panic = "abort"`.
 
----
+<hr/>
+
+## Supported platforms
+
+| Target                    | Status                                          |
+|---------------------------|-------------------------------------------------|
+| `x86_64-pc-windows-msvc`  | Supported                                       |
+| `i686-pc-windows-msvc`    | Supported                                       |
+| `aarch64-pc-windows-msvc` | Supported                                       |
+| Other OSes                | Not supported (the crate is `#![cfg(windows)]`) |
+
+for building I've set the minimum Rust version to **1.93.0**, edition **2024** but that's mostly just for standards.
+
+<hr/>
 
 ## Usage
 
@@ -125,53 +127,107 @@ The release profile enables `lto = true`, `codegen-units = 1`, `opt-level = 3`, 
 versioninfo_extract --key <KEY> <FILE> [OPTIONS]
 ```
 
+<hr/>
+
 ### Help output
 
 ```
 extracts a value from binary file VersionInfo-StringFileInfo section. it supports multiple languages (native and MUI).
 
-Usage: versioninfo_extract [OPTIONS] --key <KEY> <FILE>
+Usage: 
 
 Arguments:
-  <FILE>  
+  <FILE>
+          Path to the binary file to read.
+          
+          Any PE image that contains a version resource is supported, including `.exe`, `.dll`, `.sys`, `.ocx`, and `.cpl` files.
 
 Options:
-      --key <KEY>                           
-      --query-multi-language                
-      --query-number-of-results             
-      --limit-number <LIMIT_NUMBER>         [default: 1]
-      --prefer-mui                          
-      --prefer-native                       
-      --prefer-same                         
-      --prefer-code <PREFER_CODES>          
-      --prefer-language <PREFER_LANGUAGES>  
-      --from-numeric-version                
-      --ignore-revision                     
-  -h, --help                                Print help
-  -V, --version                             Print version
+      --key <KEY>
+          The VersionInfo string key to read.
+          
+          Common keys include `FileVersion`, `ProductVersion`, `ProductName`, `CompanyName`, `FileDescription`, `OriginalFilename`, `LegalCopyright`, and `Comments`. Known keys are matched case-insensitively and normalized to their standard spelling. Any other value is passed through unchanged, so custom keys also work.
 
-Repository:    https://github.com/eladkarako/versioninfo_extract
-Homepage:      https://github.com/eladkarako/versioninfo_extract
-Use --list-types to see every supported file type.
+      --query-multi-language
+          Print every matching translation as a tab-separated table.
+          
+          Each row has these columns: `is-prefered`, `is-same-as-user`, `type`, `code`, `language-name`, `language-tag`, and `value`. Rows are sorted with preferred entries first. `--limit-number` still applies.
+
+      --query-number-of-results
+          Print only the number of matching translations, then exit.
+          
+          The count covers localized and neutral resources combined, so the same language may be counted twice if it appears in both.
+
+      --limit-number <N|all>
+          Maximum number of rows to print in `--query-multi-language` mode.
+          
+          Accepts a positive integer, `all`, or any value of zero or less, which is treated as unlimited. This setting does not affect the default single-value output, which always prints the top result.
+          
+          [default: 1]
+
+      --prefer-mui
+          Rank localized (MUI) resources above neutral ones.
+          
+          Localized resources are the translated strings stored in MUI satellite files. Use this when you want the language-specific version of the metadata.
+
+      --prefer-native
+          Rank language-neutral resources above localized ones.
+          
+          Neutral resources are the strings embedded directly in the file itself, independent of any MUI satellite files.
+
+      --prefer-same
+          Rank translations that match one of the user's preferred UI languages higher.
+          
+          The user's languages come from Windows display language settings, for example `en-US` or `fr-FR`.
+
+      --prefer-code <ID>
+          Rank a specific language ID higher. This option can be repeated.
+          
+          Accepts a decimal value (`1033`) or a hexadecimal value with a `0x` prefix (`0x0409`). For example, `0x0409` is `en-US`.
+
+      --prefer-language <NAME_OR_TAG>
+          Rank a language higher by display name or BCP-47 tag. This option can be repeated.
+          
+          Matching is case-insensitive. Use either the Windows display name, such as `English (United States)`, or the tag, such as `en-US`.
+
+      --from-numeric-version
+          Print `FileVersion` or `ProductVersion` as the numeric fixed version.
+          
+          Reads the `VS_FIXEDFILEINFO` structure and formats it as four dot-separated numbers, such as `26.11.29.0`. This setting has no effect on other keys.
+
+      --ignore-revision
+          Drop the fourth component of `FileVersion` or `ProductVersion`.
+          
+          Keeps only the first three components, so `1.2.3.4` becomes `1.2.3`. This setting has no effect on other keys.
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+  -V, --version
+          Print version
 ```
+
+<hr/>
 
 ### Options in detail
 
-| Option | Effect |
-|---|---|
-| `--key <KEY>` | Required. The `StringFileInfo` key to read, for example `FileVersion`, `ProductName`, or `CompanyName`. |
-| `--query-multi-language` | Print every translation as a tab-separated table instead of a single value. |
-| `--query-number-of-results` | Print only the number of translations found. |
-| `--limit-number <N>` | Maximum rows printed in `--query-multi-language` mode. Default `1`. `all`, `0`, or any negative number means no limit. |
-| `--prefer-mui` | Rank localised (MUI) translations first. |
-| `--prefer-native` | Rank neutral (embedded) translations first. |
-| `--prefer-same` | Rank translations whose locale matches one of the user's preferred UI languages (`GetUserPreferredUILanguages`) first. |
-| `--prefer-code <ID>` | Rank a language ID first. Accepts decimal (`1033`) or hex with `0x` (`0x0409`). Can be repeated. |
-| `--prefer-language <NAME>` | Rank a language first by its name (`English (United States)`) or locale tag (`en-US`), case-insensitively. Can be repeated. |
-| `--from-numeric-version` | For `FileVersion` and `ProductVersion` only, replace the string with the numeric value from `VS_FIXEDFILEINFO`. |
-| `--ignore-revision` | For `FileVersion` and `ProductVersion` only, keep only the first three components (`a.b.c`). |
+| Option                      | Effect                                                                                                                      |
+|-----------------------------|-----------------------------------------------------------------------------------------------------------------------------|
+| `--key <KEY>`               | Required. The `StringFileInfo` key to read, for example `FileVersion`, `ProductName`, or `CompanyName`.                     |
+| `--query-multi-language`    | Print every translation as a tab-separated table instead of a single value.                                                 |
+| `--query-number-of-results` | Print only the number of translations found.                                                                                |
+| `--limit-number <N>`        | Maximum rows printed in `--query-multi-language` mode. Default `1`. `all`, `0`, or any negative number means no limit.      |
+| `--prefer-mui`              | Rank localised (MUI) translations first.                                                                                    |
+| `--prefer-native`           | Rank neutral (embedded) translations first.                                                                                 |
+| `--prefer-same`             | Rank translations whose locale matches one of the user's preferred UI languages (`GetUserPreferredUILanguages`) first.      |
+| `--prefer-code <ID>`        | Rank a language ID first. Accepts decimal (`1033`) or hex with `0x` (`0x0409`). Can be repeated.                            |
+| `--prefer-language <NAME>`  | Rank a language first by its name (`English (United States)`) or locale tag (`en-US`), case-insensitively. Can be repeated. |
+| `--from-numeric-version`    | For `FileVersion` and `ProductVersion` only, replace the string with the numeric value from `VS_FIXEDFILEINFO`.             |
+| `--ignore-revision`         | For `FileVersion` and `ProductVersion` only, keep only the first three components (`a.b.c`).                                |
 
 Preference flags do not filter anything. They only reorder the results, so the first row is the one printed in default mode.
+
+<hr/>
 
 ### Output modes
 
@@ -199,19 +255,23 @@ The header spells `is-prefered` as the program emits it. Scripts that parse the 
 
 **Not found.** If no translation contains the key, the program writes `No value found for key: <KEY>` to stderr and exits with `4`.
 
+<hr/>
+
 ### Exit codes
 
-| Code | Meaning |
-|---|---|
-| `0` | Success |
-| `1` | Error (file not readable, not a PE with version info, invalid argument, API failure) |
-| `4` | Key not found in any translation |
+| Code | Meaning                                                                              |
+|------|--------------------------------------------------------------------------------------|
+| `0`  | Success                                                                              |
+| `1`  | Error (file not readable, not a PE with version info, invalid argument, API failure) |
+| `4`  | Key not found in any translation                                                     |
 
----
+<hr/>
 
 ## Examples
 
 All examples use the current build. Example output values are illustrative and depend on the binary you point at.
+
+<hr/>
 
 ### Read the file version of an AutoHotkey executable
 
@@ -222,6 +282,8 @@ versioninfo_extract.exe --key FileVersion AutoHotkey64.exe
 ```
 2.0.33.0
 ```
+
+<hr/>
 
 ### Read the file version in short form, without the build number
 
@@ -234,6 +296,8 @@ versioninfo_extract.exe --key FileVersion --from-numeric-version --ignore-revisi
 ```
 
 `--ignore-revision` only keeps the first three components, so the output is `a.b.c`. `--from-numeric-version` first switches the source to the numeric `VS_FIXEDFILEINFO` value, so the string comparison is against a normalised four-part version.
+
+<hr/>
 
 ### Use the version inside a batch script to skip redundant downloads
 
@@ -265,6 +329,8 @@ popd
 
 `LATEST_RELEASE_VERSION` is expected to come from the redirect-parsing snippet described above.
 
+<hr/>
+
 ### Check how many translations a file ships
 
 ```cmd
@@ -274,6 +340,8 @@ versioninfo_extract.exe --query-number-of-results --key ProductName AutoHotkey64
 ```
 2
 ```
+
+<hr/>
 
 ### List every translation of a key
 
@@ -287,11 +355,15 @@ false	false	neutral	0	Language Neutral	 	AutoHotkey
 false	false	localized	1033	English (United States)	en-US	AutoHotkey
 ```
 
+<hr/>
+
 ### Show only the translations that match the current user, in the current UI language
 
 ```cmd
 versioninfo_extract.exe --query-multi-language --key ProductName --prefer-same --limit-number all AutoHotkey64.exe
 ```
+
+<hr/>
 
 ### Force a specific language by numeric ID or hex ID
 
@@ -300,12 +372,16 @@ versioninfo_extract.exe --key ProductName --prefer-code 0x0409 AutoHotkey64.exe
 versioninfo_extract.exe --key ProductName --prefer-code 1033 AutoHotkey64.exe
 ```
 
+<hr/>
+
 ### Force a specific language by name or locale tag
 
 ```cmd
 versioninfo_extract.exe --key CompanyName --prefer-language "English (United States)" AutoHotkey64.exe
 versioninfo_extract.exe --key CompanyName --prefer-language en-US AutoHotkey64.exe
 ```
+
+<hr/>
 
 ### Prefer MUI resources over embedded ones
 
@@ -315,6 +391,8 @@ versioninfo_extract.exe --query-multi-language --key FileDescription --prefer-mu
 
 Use `--prefer-native` for the opposite effect.
 
+<hr/>
+
 ### Read a key with a non-standard name
 
 Keys not in the known list are passed through as written, so custom `StringFileInfo` entries work too:
@@ -323,7 +401,7 @@ Keys not in the known list are passed through as written, so custom `StringFileI
 versioninfo_extract.exe --key "SomeCustomKey" custom.dll
 ```
 
----
+<hr/>
 
 ## Ranking rules
 
@@ -339,7 +417,7 @@ When several translations exist, they are sorted in this order:
 
 This means the default output is deterministic even when the same language appears in both the localised and neutral resources.
 
----
+<hr/>
 
 ## Known limitations
 
@@ -348,7 +426,7 @@ This means the default output is deterministic even when the same language appea
 - `--list-types` is mentioned in the help footer but is not implemented in the current source.
 - The multi-language header spells `is-prefered` (sic).
 
----
+<hr/>
 
 ## Project layout
 
@@ -367,7 +445,7 @@ FFI surface:
 - `version.dll`: `GetFileVersionInfoSizeExW`, `GetFileVersionInfoExW`, `VerQueryValueW`, `VerLanguageNameW`
 - `kernel32.dll`: `GetUserPreferredUILanguages`, `LCIDToLocaleName`
 
----
+<hr/>
 
 ## Roadmap
 
@@ -375,8 +453,17 @@ FFI surface:
 - `--list-types` to enumerate every supported file type.
 - JSON output for scripts.
 
----
+<hr/>
 
 ## License
 
 MIT. See `LICENSE`.
+
+
+<hr/>
+<br/>
+<br/>
+
+https://paypal.me/31adkarak0
+
+<br/>
