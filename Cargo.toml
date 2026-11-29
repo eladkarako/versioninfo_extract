@@ -1,0 +1,41 @@
+[package]
+authors = ["Elad Karako <eladkarako@gmail.com>"]
+categories = ["command-line-utilities", "windows"]
+description = "close current desktop safely. moving running programs to another desktop. until only one desktop left. uses WIN+CTRL+F4 in interactive user session."
+documentation = "https://github.com/eladkarako/close_virtual_desktop_win#readme"
+edition = "2024"
+homepage = "https://github.com/eladkarako/close_virtual_desktop_win"
+keywords = ["windows", "virtual-desktop", "cli"]
+license = "MIT"
+name = "versioninfo_extract"
+readme = "README.md"
+repository = "https://github.com/eladkarako/close_virtual_desktop_win"
+rust-version = "1.93.0"
+version = "26.11.29"
+
+[dependencies]
+
+[target.'cfg(all(target_os="windows"))'.dependencies]
+anyhow = { version = "1.0.105" }
+
+[target.x86_64-pc-windows-msvc.build-dependencies]
+toml = "1.2.3"
+winres = "0.1.12"
+
+[target.i686-pc-windows-msvc.build-dependencies]
+toml = "1.2.3"
+winres = "0.1.12"
+
+[target.aarch64-pc-windows-msvc.build-dependencies]
+toml = "1.2.3"
+winres = "0.1.12"
+
+[profile.release]
+codegen-units = 1                                                   # Single unit for better optimization and smaller binary size
+debug = false                                                       # Strip debug symbols for smaller binary
+incremental = false                                                 # Disable incremental compilation for cleaner builds
+lto = true                                                          # Link-time optimization for better performance
+opt-level = 3                                                       # prioritizes speed (loop unrolling, better branch prediction, instruction cache fit) over binary size.
+panic = "abort"                                                     # Replace unwinding with abort (smaller binary, faster panics)
+rpath = false                                                       # Don't embed runtime library search paths
+strip = true                                                        # Strip all symbols from final binary
