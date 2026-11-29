@@ -2,7 +2,7 @@
 
 <img src="resources/logos/app.png" />
 
-extract a single value out of a Windows binary's `VersionInfo` resource, in any language the file ships, without a GUI, without the GitHub API, and without ResourceHacker.
+extracts a value from binary file `VersionInfo` (mostly `StringFileInfo`) section. it supports multiple languages (native and MUI).
 
 <br/>
 <hr/>
@@ -69,7 +69,13 @@ echo %LATEST_RELEASE_VERSION%
 ```
 
 
-That solves "what is the latest version", but not "what version do I already have on disk". The AutoHotkey executables (`AutoHotkey32.exe`, `AutoHotkey64.exe`) have no `--version` switch. They do, however, carry a `VersionInfo` resource with `FileVersion` and `ProductVersion` in their `StringFileInfo` block. Normally that gets read by hand with ResourceHacker, or through the Explorer Properties dialog. Scripting it means calling the Win32 version API directly, which is what this project does.
+That solves "what is the latest version", but not "what version do I already have on disk". The AutoHotkey executables (`AutoHotkey32.exe`, `AutoHotkey64.exe`) have no `--version` switch. They do, however, carry a `VersionInfo` resource with `FileVersion` and `ProductVersion` in their `StringFileInfo` block. Normally that gets read by hand with ResourceHacker, or through the Explorer Properties dialog (which is limited, it doesn't shows `comments` for example).
+
+<img src="resources/logos/resourcehacker.png" />
+
+<img src="resources/logos/explorer_file_properties.png" />
+
+ Scripting it means calling the Win32 version API directly, which is what this project does.
 
 The relevant Windows API surface is:
 
