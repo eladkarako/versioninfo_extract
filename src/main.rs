@@ -46,8 +46,7 @@ use std::{
 #[command(about = env!("CARGO_PKG_DESCRIPTION"), long_about = None)]
 #[command(after_help = concat!(
 "Repository:    ", env!("CARGO_PKG_REPOSITORY"), "\n",
-"Homepage:      ", env!("CARGO_PKG_HOMEPAGE"), "\n",
-"Use --list-types to see every supported file type.",
+"Homepage:      ", env!("CARGO_PKG_HOMEPAGE"),
 ))]
 struct Args {
     /// The VersionInfo string key to read.
