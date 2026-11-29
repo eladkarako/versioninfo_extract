@@ -471,6 +471,19 @@ FFI surface:
 
 <hr/>
 
+## documentation (based on RustDoc)
+
+https://eladkarako.github.io/versioninfo_extract/versioninfo_extract/index.html
+
+<hr/>
+
+## support
+
+feel free to open a bug report or feature request through 
+https://github.com/eladkarako/versioninfo_extract/issues/new
+
+<hr/>
+
 ## Roadmap
 
 - Cross-platform raw PE parsing as a fallback when not on Windows.
