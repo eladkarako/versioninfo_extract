@@ -232,11 +232,13 @@ fn trim_revision(value: &str) -> String {
 fn collect_rows(
     path: &OsStr,
     key: &str,
-) -> Result<(Vec<Translation>, HashSet<u16>, Option<(u64, u64)>)> {
-    let user_languages: HashSet<u16> =
-        bindings::get_user_preferred_ui_language_ids()
+) -> Result<(Vec<Translation>, HashSet<String>, Option<(u64, u64)>)>
+{
+    let user_languages: HashSet<String> =
+        bindings::get_user_preferred_ui_language_names()
             .context("getting the user's preferred UI languages")?
             .into_iter()
+            .map(|name| name.to_lowercase())
             .collect();
     let path_wide = wide_nul(path);
     let mut rows = Vec::new();
@@ -273,7 +275,6 @@ fn collect_rows(
                 let language_tag =
                     bindings::locale_name(pair.language_id)
                         .unwrap_or_default();
-
                 rows.push(Translation {
                     language_id: pair.language_id,
                     code_page: pair.code_page,
@@ -313,16 +314,22 @@ fn parse_preferred_codes(values: &[String]) -> Result<HashSet<u16>> {
         .collect()
 }
 
+fn is_same_as_user(
+    row: &Translation,
+    user_languages: &HashSet<String>,
+) -> bool {
+    user_languages.contains(&row.language_tag.to_lowercase())
+}
+
 fn is_preferred(
     row: &Translation,
     args: &Args,
     preferred_codes: &HashSet<u16>,
-    user_languages: &HashSet<u16>,
+    user_languages: &HashSet<String>,
 ) -> bool {
     (args.prefer_mui && row.mode == RetrievalMode::Localized)
         || (args.prefer_native && row.mode == RetrievalMode::Neutral)
-        || (args.prefer_same
-            && user_languages.contains(&row.language_id))
+        || (args.prefer_same && is_same_as_user(row, user_languages))
         || preferred_codes.contains(&row.language_id)
         || args
             .prefer_languages
@@ -401,9 +408,8 @@ fn run() -> Result<u8> {
         right_preferred
             .cmp(&left_preferred)
             .then_with(|| {
-                user_languages
-                    .contains(&right.language_id)
-                    .cmp(&user_languages.contains(&left.language_id))
+                is_same_as_user(right, &user_languages)
+                    .cmp(&is_same_as_user(left, &user_languages))
             })
             .then_with(|| {
                 left.language_name
@@ -437,8 +443,7 @@ fn run() -> Result<u8> {
                 &preferred_codes,
                 &user_languages,
             );
-            let same_as_user =
-                user_languages.contains(&row.language_id);
+            let same_as_user = is_same_as_user(row, &user_languages);
             println!(
                 "{}\t{}\t{}\t{}\t{}\t{}\t{}",
                 preferred,

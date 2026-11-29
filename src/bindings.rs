@@ -59,8 +59,6 @@ pub const FILE_VER_GET_LOCALISED: u32 = 0x01;
 
 pub const FILE_VER_GET_NEUTRAL: u32 = 0x02;
 
-pub const MUI_LANGUAGE_ID: u32 = 0x04;
-
 #[derive(Clone, Copy, Debug)]
 pub enum LengthUnit {
     Bytes,
@@ -228,13 +226,6 @@ pub fn get_user_preferred_ui_languages(
         .split(|&u| u == 0)
         .filter(|p| !p.is_empty())
         .map(String::from_utf16_lossy)
-        .collect())
-}
-
-pub fn get_user_preferred_ui_language_ids() -> Result<Vec<u16>> {
-    Ok(get_user_preferred_ui_languages(MUI_LANGUAGE_ID)?
-        .iter()
-        .filter_map(|s| u16::from_str_radix(s, 16).ok())
         .collect())
 }
 
