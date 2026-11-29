@@ -1,12 +1,30 @@
-# versioninfo_extract
+# `versioninfo_extract`
+
+<img src="resources/logos/app.png" />
 
 extract a single value out of a Windows binary's `VersionInfo` resource, in any language the file ships, without a GUI, without the GitHub API, and without ResourceHacker.
 
+<br/>
 <hr/>
+<br/>
 
-`versioninfo_extract` is a small command-line client that reads the `VS_VERSIONINFO` resource of a PE file (`.exe`, `.dll`) and prints one `StringFileInfo` value, such as `FileVersion` or `ProductVersion`. It understands multiple translations and MUI (Multilingual User Interface) satellite resources, and it can list every translation so a script can choose one.
+## 👇  download (direct URLs - latest release)
 
-It is written in Rust and currently targets Windows only.
+- [![](resources/logos/64.png)![](resources/logos/windows.png)x86_64-pc-windows-msvc.zip](https://github.com/eladkarako/close_virtual_desktop_win/releases/latest/download/x86_64-pc-windows-msvc.zip)
+- [![](resources/logos/aarch64.png)![](resources/logos/windows.png)aarch64-pc-windows-msvc.zip](https://github.com/eladkarako/close_virtual_desktop_win/releases/latest/download/aarch64-pc-windows-msvc.zip)
+- [![](resources/logos/32.png)![](resources/logos/windows.png)i686-pc-windows-msvc.zip](https://github.com/eladkarako/close_virtual_desktop_win/releases/latest/download/i686-pc-windows-msvc.zip)
+- [![](resources/logos/txt.png)version.txt](https://github.com/eladkarako/close_virtual_desktop_win/releases/latest/download/version.txt)
+- [![](resources/logos/txt.png)changelog.txt](https://github.com/eladkarako/close_virtual_desktop_win/releases/latest/download/changelog.txt)
+
+<hr/>
+<br/>
+
+
+### in more detail..
+
+`versioninfo_extract` is a small command-line client that reads the `VS_VERSIONINFO` resource of a PE file (`.exe`, `.dll`, `.ocx`, ...) and prints one `StringFileInfo` value, such as `FileVersion` or `ProductVersion`. It understands multiple translations and MUI (Multilingual User Interface) satellite resources (mostly handled by the OS. those files are placed in dedicated folders such as `en-US` in same path as the program or in other system folders), and it can list every translation so a script can choose one.
+
+written in Rust, safely wraps Windows API and works from a worker thread. targets Windows OS only.
 
 <hr/>
 
@@ -214,7 +232,7 @@ Options:
 | Option                      | Effect                                                                                                                      |
 |-----------------------------|-----------------------------------------------------------------------------------------------------------------------------|
 | `--key <KEY>`               | Required. The `StringFileInfo` key to read, for example `FileVersion`, `ProductName`, or `CompanyName`.                     |
-| `--query-multi-language`    | Print every translation as a tab-separated table instead of a single value.                                                 |
+| `--query-multi-language`    | Print every translation as a tab-separated table (`TSV` format) instead of a single value.                                  |
 | `--query-number-of-results` | Print only the number of translations found.                                                                                |
 | `--limit-number <N>`        | Maximum rows printed in `--query-multi-language` mode. Default `1`. `all`, `0`, or any negative number means no limit.      |
 | `--prefer-mui`              | Rank localised (MUI) translations first.                                                                                    |
@@ -249,7 +267,7 @@ Columns:
 - `code`: the decimal language ID (LANGID).
 - `language-name`: from `VerLanguageNameW`.
 - `language-tag`: from `LCIDToLocaleName`, may be empty.
-- `value`: the string value, with tabs escaped as `\t`.
+- `value`: the string value, with tabs in-value escaped as `\t`.
 
 The header spells `is-prefered` as the program emits it. Scripts that parse the header should match it exactly.
 
