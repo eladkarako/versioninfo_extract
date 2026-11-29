@@ -19,6 +19,11 @@ set "TZ=UTC"
 
 pushd "%~sdp0"
 
+
+echo [INFO] first executing cargo fmt with explicit rustfmt.toml
+cargo fmt --verbose --message-format human -- --config-path rustfmt.toml
+
+
 ::--------------------------------------- needs NodeJS binary in the system's PATH. should be version v20.1.0+ for `readdir`'s `recursive:true`.
 where "node.exe" 1>nul 2>nul
 if ["%ErrorLevel%"] neq ["0"] ( goto ERROR_NO_NODE_IN_PATH )
@@ -82,7 +87,7 @@ del /f /q "target\.rustfmt.cache" 1>nul 2>nul
 echo.
 echo.
 echo.
-echo [INFO] executing cargo fmt with explicit rustfmt.toml
+echo [INFO] second executing cargo fmt with explicit rustfmt.toml
 cargo fmt --verbose --message-format human -- --config-path rustfmt.toml
 
 timeout /t 10
