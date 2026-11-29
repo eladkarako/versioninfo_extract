@@ -1,317 +1,466 @@
 #![cfg(windows)]
-
-//! Extract a string value from a Windows executable's `StringFileInfo`.
-//!
-//! Usage: `version-string --key FileVersion path\\to\\program.exe`
-//!
-//! The selected value is written to stdout. All string entries found in the
-//! version resource are written to stderr as a readable `StringFileInfo` dump.
-
 mod bindings;
-
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, anyhow, ensure};
+use clap::Parser;
 use std::{
-    env,
-    error::Error,
-    ffi::{OsStr, OsString},
-    fmt,
+    collections::HashSet,
+    ffi::OsStr,
     io::{self, Write},
     os::windows::ffi::OsStrExt,
+    path::PathBuf,
     process::ExitCode,
+    thread,
 };
 
-/// Represents an invalid command-line invocation.
-#[derive(Debug)]
-struct UsageError(String);
-
-impl fmt::Display for UsageError {
-    /// Formats this command-line error for stderr.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl Error for UsageError {}
-
-/// A parsed node in the Windows version-resource tree.
-struct Node {
+#[derive(Parser, Debug, Clone)]
+#[command(name=env!("CARGO_PKG_NAME"))]
+#[command(version=env!("CARGO_PKG_VERSION"))]
+#[command(author=env!("CARGO_PKG_AUTHORS"))]
+#[command(about=env!("CARGO_PKG_DESCRIPTION"),long_about=None)]
+#[command(after_help=concat!("Repository:    ",env!("CARGO_PKG_REPOSITORY"),"\n","Homepage:      ",env!("CARGO_PKG_HOMEPAGE"),"\n","Use --list-types to see every supported file type."))]
+struct Args {
+    #[arg(long)]
     key: String,
-    kind: u16,
-    value: Vec<u8>,
-    children: Vec<Node>,
+    file: PathBuf,
+    #[arg(long)]
+    query_multi_language: bool,
+    #[arg(long)]
+    query_number_of_results: bool,
+    #[arg(long, default_value = "1")]
+    limit_number: String,
+    #[arg(long)]
+    prefer_mui: bool,
+    #[arg(long)]
+    prefer_native: bool,
+    #[arg(long)]
+    prefer_same: bool,
+    #[arg(long = "prefer-code")]
+    prefer_codes: Vec<String>,
+    #[arg(long = "prefer-language")]
+    prefer_languages: Vec<String>,
+    #[arg(long)]
+    from_numeric_version: bool,
+    #[arg(long)]
+    ignore_revision: bool,
 }
 
-/// Returns a four-byte-aligned offset, reporting arithmetic overflow.
-fn align4(offset: usize) -> Result<usize> {
-    offset
-        .checked_add(3)
-        .map(|n| n & !3)
-        .context("offset overflow while aligning version resource")
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum RetrievalMode {
+    Localized,
+    Neutral,
 }
 
-/// Reads one little-endian UTF-16 code unit from a bounded slice.
-fn read_u16(data: &[u8], at: usize, limit: usize) -> Result<u16> {
-    let end = at.checked_add(2).context("offset overflow")?;
-    ensure!(end <= limit && end <= data.len(), "truncated version resource");
-
-    Ok(u16::from_le_bytes([data[at], data[at + 1]]))
-}
-
-/// Parses one `VS_VERSIONINFO`-format node and its child nodes.
-fn read_node(data: &[u8], start: usize, limit: usize) -> Result<Node> {
-    let header_end = start.checked_add(6).context("node offset overflow")?;
-    ensure!(
-        header_end <= limit && header_end <= data.len(),
-        "truncated version-resource node"
-    );
-
-    let length = read_u16(data, start, limit)? as usize;
-    let value_length = read_u16(data, start + 2, limit)? as usize;
-    let kind = read_u16(data, start + 4, limit)?;
-
-    ensure!(length >= 6, "invalid version-resource node length");
-    let end = start.checked_add(length).context("node length overflow")?;
-    ensure!(end <= limit && end <= data.len(), "node exceeds its parent");
-
-    let mut pos = header_end;
-    let mut key_units = Vec::new();
-
-    loop {
-        ensure!(pos + 2 <= end, "unterminated version-resource key");
-        let unit = read_u16(data, pos, end)?;
-        pos += 2;
-
-        if unit == 0 {
-            break;
+impl RetrievalMode {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Localized => "localized",
+            Self::Neutral => "neutral",
         }
-
-        key_units.push(unit);
     }
 
-    let key = String::from_utf16(&key_units)
-        .context("version-resource key is not valid UTF-16")?;
+    fn flag(self) -> u32 {
+        match self {
+            Self::Localized => bindings::FILE_VER_GET_LOCALISED,
+            Self::Neutral => bindings::FILE_VER_GET_NEUTRAL,
+        }
+    }
+}
 
-    let value_start = align4(pos)?;
-    ensure!(value_start <= end, "invalid version-resource value offset");
+#[derive(Debug)]
+struct Translation {
+    language_id: u16,
+    code_page: u16,
+    language_name: String,
+    value: String,
+    mode: RetrievalMode,
+}
 
-    // For string values, wValueLength counts UTF-16 code units. For binary
-    // values, it counts bytes.
-    let value_size = if kind == 1 {
-        value_length
-            .checked_mul(2)
-            .context("version-resource value length overflow")?
-    } else {
-        value_length
+#[derive(Clone, Copy)]
+struct TranslationPair {
+    language_id: u16,
+    code_page: u16,
+}
+
+fn wide_nul(value: &OsStr) -> Vec<u16> {
+    value
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect()
+}
+
+fn wide_string_nul(value: &str) -> Vec<u16> {
+    value
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect()
+}
+
+fn canonical_key(key: &str) -> String {
+    const KNOWN_KEYS: &[&str] = &[
+        "Comments",
+        "CompanyName",
+        "FileDescription",
+        "FileVersion",
+        "InternalName",
+        "LegalCopyright",
+        "LegalTrademarks",
+        "OriginalFilename",
+        "PrivateBuild",
+        "ProductName",
+        "ProductVersion",
+        "SpecialBuild",
+    ];
+    KNOWN_KEYS
+        .iter()
+        .find(|known| known.eq_ignore_ascii_case(key))
+        .copied()
+        .unwrap_or(key)
+        .to_owned()
+}
+
+fn is_version_key(key: &str) -> bool {
+    key == "FileVersion" || key == "ProductVersion"
+}
+
+fn read_translations(data: &[u8]) -> Result<Vec<TranslationPair>> {
+    let query = wide_string_nul(r"\VarFileInfo\Translation");
+    let Some(bytes) = bindings::ver_query_value_w(
+        data,
+        &query,
+        bindings::LengthUnit::Bytes,
+    )?
+    else {
+        return Ok(Vec::new());
     };
-
-    let value_end = value_start
-        .checked_add(value_size)
-        .context("version-resource value end overflow")?;
-    ensure!(value_end <= end, "version-resource value exceeds its node");
-
-    let value = data[value_start..value_end].to_vec();
-    let mut children = Vec::new();
-    let mut child_pos = align4(value_end)?;
-
-    while child_pos + 6 <= end {
-        // Padding at the end of a node is zero-filled, not another child.
-        if read_u16(data, child_pos, end)? == 0 {
-            break;
-        }
-
-        let child_length = read_u16(data, child_pos, end)? as usize;
-        ensure!(child_length >= 6, "invalid version-resource child length");
-
-        let child_end = child_pos
-            .checked_add(child_length)
-            .context("child node length overflow")?;
-        ensure!(child_end <= end, "child node exceeds its parent");
-
-        children.push(read_node(data, child_pos, child_end)?);
-
-        // Child nodes begin on DWORD boundaries.
-        child_pos = align4(child_end)?;
-        ensure!(child_pos <= end, "child alignment exceeds its parent");
-    }
-
-    Ok(Node {
-        key,
-        kind,
-        value,
-        children,
-    })
+    ensure!(
+        bytes.len() % 4 == 0,
+        "translation array length is not a multiple of four"
+    );
+    Ok(bytes
+        .chunks_exact(4)
+        .map(|chunk| TranslationPair {
+            language_id: u16::from_le_bytes([chunk[0], chunk[1]]),
+            code_page: u16::from_le_bytes([chunk[2], chunk[3]]),
+        })
+        .collect())
 }
 
-/// Collects string-valued leaf nodes beneath `StringFileInfo`.
-fn collect_strings(
-    node: &Node,
-    inside_string_file_info: bool,
-    out: &mut Vec<(String, String)>,
-) -> Result<()> {
-    let inside_string_file_info =
-        inside_string_file_info || node.key == "StringFileInfo";
+fn read_string_value(
+    data: &[u8],
+    pair: TranslationPair,
+    key: &str,
+) -> Result<Option<String>> {
+    let query = format!(
+        r"\StringFileInfo\{:04x}{:04x}\{}",
+        pair.language_id, pair.code_page, key
+    );
+    let query = wide_string_nul(&query);
+    let Some(bytes) = bindings::ver_query_value_w(
+        data,
+        &query,
+        bindings::LengthUnit::Utf16Units,
+    )?
+    else {
+        return Ok(None);
+    };
+    ensure!(
+        bytes.len() % 2 == 0,
+        "version string has an odd number of bytes"
+    );
+    let units: Vec<u16> = bytes
+        .chunks_exact(2)
+        .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
+        .take_while(|&unit| unit != 0)
+        .collect();
+    Ok(Some(
+        String::from_utf16(&units)
+            .context("version string is invalid UTF-16")?,
+    ))
+}
 
-    if inside_string_file_info && node.kind == 1 && node.children.is_empty() {
-        ensure!(
-            node.value.len() % 2 == 0,
-            "string value has an odd number of bytes"
-        );
+fn read_fixed_file_versions(
+    data: &[u8]
+) -> Result<Option<(u64, u64)>> {
+    let query = wide_string_nul("\\");
+    let Some(bytes) = bindings::ver_query_value_w(
+        data,
+        &query,
+        bindings::LengthUnit::Bytes,
+    )?
+    else {
+        return Ok(None);
+    };
+    ensure!(bytes.len() >= 52, "VS_FIXEDFILEINFO is too short");
+    let u32_at = |offset: usize| {
+        u32::from_le_bytes([
+            bytes[offset],
+            bytes[offset + 1],
+            bytes[offset + 2],
+            bytes[offset + 3],
+        ])
+    };
+    ensure!(
+        u32_at(0) == 0xFEEF04BD,
+        "unexpected VS_FIXEDFILEINFO signature"
+    );
+    let file_version =
+        ((u32_at(8) as u64) << 32) | (u32_at(12) as u64);
+    let product_version =
+        ((u32_at(16) as u64) << 32) | (u32_at(20) as u64);
+    Ok(Some((file_version, product_version)))
+}
 
-        let units: Vec<u16> = node
-            .value
-            .chunks_exact(2)
-            .map(|bytes| u16::from_le_bytes([bytes[0], bytes[1]]))
-            .take_while(|&unit| unit != 0)
+fn format_version(value: u64) -> String {
+    format!(
+        "{}.{}.{}.{}",
+        value >> 48,
+        (value >> 32) & 0xFFFF,
+        (value >> 16) & 0xFFFF,
+        value & 0xFFFF
+    )
+}
+
+fn trim_revision(value: &str) -> String {
+    value
+        .split('.')
+        .take(3)
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
+fn collect_rows(
+    path: &OsStr,
+    key: &str,
+) -> Result<(Vec<Translation>, HashSet<u16>, Option<(u64, u64)>)> {
+    let user_languages: HashSet<u16> =
+        bindings::get_user_preferred_ui_language_ids()
+            .context("getting the user's preferred UI languages")?
+            .into_iter()
             .collect();
-
-        let value = String::from_utf16(&units)
-            .with_context(|| format!("value for {:?} is not valid UTF-16", node.key))?;
-
-        out.push((node.key.clone(), value));
-    }
-
-    for child in &node.children {
-        collect_strings(child, inside_string_file_info, out)?;
-    }
-
-    Ok(())
-}
-
-/// Converts an OS string to a NUL-terminated UTF-16 string for Windows APIs.
-fn to_wide(value: &OsStr) -> Vec<u16> {
-    value.encode_wide().chain(std::iter::once(0)).collect()
-}
-
-/// Builds a command-line usage error.
-fn usage_error(message: impl Into<String>) -> anyhow::Error {
-    anyhow::Error::new(UsageError(message.into()))
-}
-
-/// Parses arguments, reads the resource, reports its strings, and prints the
-/// requested value. Returns the process exit status to use.
-fn run() -> Result<u8> {
-    let mut args = env::args_os().skip(1);
-    let mut key: Option<String> = None;
-    let mut file: Option<OsString> = None;
-
-    while let Some(arg) = args.next() {
-        if arg == OsStr::new("--help") {
-            println!("Usage: version-string --key KEY FILE");
-            println!("Print a StringFileInfo value; write extracted strings to stderr.");
-            return Ok(0);
-        }
-
-        if arg == OsStr::new("--version") {
-            println!("version-string {}", env!("CARGO_PKG_VERSION"));
-            return Ok(0);
-        }
-
-        if arg == OsStr::new("--key") {
-            if key.is_some() {
-                return Err(usage_error("--key may be specified only once"));
+    let path_wide = wide_nul(path);
+    let mut rows = Vec::new();
+    let mut mode_errors = Vec::new();
+    let mut fixed = None;
+    for mode in [RetrievalMode::Localized, RetrievalMode::Neutral] {
+        let data = match bindings::get_file_version_info_ex_w(
+            &path_wide,
+            mode.flag(),
+        ) {
+            Ok(data) => data,
+            Err(error) => {
+                mode_errors.push(format!(
+                    "{}\n mode: {error:#}",
+                    mode.label()
+                ));
+                continue;
             }
+        };
+        if fixed.is_none() {
+            fixed = read_fixed_file_versions(&data)?;
+        }
+        for pair in read_translations(&data)? {
+            if let Some(value) = read_string_value(&data, pair, key)?
+            {
+                let language_name =
+                    bindings::ver_language_name_w(pair.language_id)
+                        .with_context(|| {
+                            format!(
+                                "getting language name for ID {}",
+                                pair.language_id
+                            )
+                        })?;
+                rows.push(Translation {
+                    language_id: pair.language_id,
+                    code_page: pair.code_page,
+                    language_name,
+                    value,
+                    mode,
+                });
+            }
+        }
+    }
+    if rows.is_empty() && mode_errors.len() == 2 {
+        return Err(anyhow!(
+            "could not retrieve version information: {}",
+            mode_errors.join("; ")
+        ));
+    }
+    Ok((rows, user_languages, fixed))
+}
 
-            let value = args
-                .next()
-                .ok_or_else(|| usage_error("--key requires a value"))?;
+fn parse_preferred_codes(values: &[String]) -> Result<HashSet<u16>> {
+    values
+        .iter()
+        .map(|value| {
+            let parsed = if let Some(hex) = value
+                .strip_prefix("0x")
+                .or_else(|| value.strip_prefix("0X"))
+            {
+                u16::from_str_radix(hex, 16)
+            } else {
+                value.parse::<u16>()
+            };
+            parsed.with_context(|| {
+                format!("invalid language code: {value}")
+            })
+        })
+        .collect()
+}
 
-            key = Some(
-                value
-                    .into_string()
-                    .map_err(|_| usage_error("--key value must be valid Unicode"))?,
+fn is_preferred(
+    row: &Translation,
+    args: &Args,
+    preferred_codes: &HashSet<u16>,
+    user_languages: &HashSet<u16>,
+) -> bool {
+    (args.prefer_mui && row.mode == RetrievalMode::Localized)
+        || (args.prefer_native && row.mode == RetrievalMode::Neutral)
+        || (args.prefer_same
+            && user_languages.contains(&row.language_id))
+        || preferred_codes.contains(&row.language_id)
+        || args
+            .prefer_languages
+            .iter()
+            .any(|name| {
+                name.eq_ignore_ascii_case(&row.language_name)
+            })
+}
+
+fn result_limit(value: &str) -> Result<Option<usize>> {
+    if value.eq_ignore_ascii_case("all") {
+        return Ok(None);
+    }
+    let number = value.parse::<i64>().with_context(|| {
+        format!("invalid --limit-number value: {value}")
+    })?;
+    if number <= 0 {
+        Ok(None)
+    } else {
+        Ok(Some(number as usize))
+    }
+}
+
+fn tsv_value(value: &str) -> String {
+    value.replace('\t', "\\t")
+}
+
+fn run() -> Result<u8> {
+    let args = Args::parse();
+    let key = canonical_key(&args.key);
+    let preferred_codes = parse_preferred_codes(&args.prefer_codes)?;
+    let limit = result_limit(&args.limit_number)?;
+    let path = args.file.clone();
+    let key_for_worker = key.clone();
+    let worker = thread::spawn(move || {
+        collect_rows(path.as_os_str(), &key_for_worker)
+    });
+    let (mut rows, user_languages, fixed) =
+        worker.join().map_err(|_| {
+            anyhow!("version-resource worker thread panicked")
+        })??;
+    if is_version_key(&key) {
+        if args.from_numeric_version {
+            if let Some((file_version, product_version)) = fixed {
+                let numeric =
+                    format_version(if key == "FileVersion" {
+                        file_version
+                    } else {
+                        product_version
+                    });
+                for row in rows.iter_mut() {
+                    row.value = numeric.clone();
+                }
+            }
+        }
+        if args.ignore_revision {
+            for row in rows.iter_mut() {
+                row.value = trim_revision(&row.value);
+            }
+        }
+    }
+    rows.sort_by(|left, right| {
+        let left_preferred = is_preferred(
+            left,
+            &args,
+            &preferred_codes,
+            &user_languages,
+        );
+        let right_preferred = is_preferred(
+            right,
+            &args,
+            &preferred_codes,
+            &user_languages,
+        );
+        right_preferred
+            .cmp(&left_preferred)
+            .then_with(|| {
+                user_languages
+                    .contains(&right.language_id)
+                    .cmp(&user_languages.contains(&left.language_id))
+            })
+            .then_with(|| {
+                left.language_name
+                    .to_lowercase()
+                    .cmp(&right.language_name.to_lowercase())
+            })
+            .then_with(|| left.language_id.cmp(&right.language_id))
+            .then_with(|| left.code_page.cmp(&right.code_page))
+            .then_with(|| {
+                left.mode
+                    .label()
+                    .cmp(right.mode.label())
+            })
+            .then_with(|| left.value.cmp(&right.value))
+    });
+    if args.query_number_of_results {
+        println!("{}", rows.len());
+        return Ok(0);
+    }
+    if args.query_multi_language {
+        println!(
+            "is-prefered\tis-same-as-user\ttype\tcode\tlanguage-name\tvalue"
+        );
+        let count = limit
+            .unwrap_or(rows.len())
+            .min(rows.len());
+        for row in rows.iter().take(count) {
+            let preferred = is_preferred(
+                row,
+                &args,
+                &preferred_codes,
+                &user_languages,
             );
-            continue;
+            let same_as_user =
+                user_languages.contains(&row.language_id);
+            println!(
+                "{}\t{}\t{}\t{}\t{}\t{}",
+                preferred,
+                same_as_user,
+                row.mode.label(),
+                row.language_id,
+                tsv_value(&row.language_name),
+                tsv_value(&row.value),
+            );
         }
-
-        if arg.to_string_lossy().starts_with('-') {
-            return Err(usage_error(format!(
-                "unknown option: {}",
-                arg.to_string_lossy()
-            )));
-        }
-
-        if file.is_some() {
-            return Err(usage_error("only one input file may be specified"));
-        }
-
-        file = Some(arg);
+        return Ok(0);
     }
-
-    let key = key.ok_or_else(|| usage_error("missing required --key KEY"))?;
-    let file = file.ok_or_else(|| usage_error("missing input FILE"))?;
-    let file_wide = to_wide(&file);
-    let mut unused_handle = 0u32;
-
-    // A zero size means Windows found no version resource for this file.
-    let size = unsafe {
-        bindings::get_file_version_info_size_w(file_wide.as_ptr(), &mut unused_handle)
-    };
-
-    if size == 0 {
-        eprintln!("No version resource found, or the file could not be read.");
-        println!();
-        return Ok(3);
-    }
-
-    let mut data = vec![0u8; size as usize];
-
-    // The buffer is allocated to the size reported by the preceding API call.
-    let succeeded = unsafe {
-        bindings::get_file_version_info_w(
-            file_wide.as_ptr(),
-            0,
-            size,
-            data.as_mut_ptr(),
-        )
-    };
-
-    ensure!(
-        succeeded != 0,
-        "GetFileVersionInfoW failed: {}",
-        io::Error::last_os_error()
-    );
-
-    let root = read_node(&data, 0, data.len())
-        .context("could not parse the file's version resource")?;
-
-    let mut strings = Vec::new();
-    collect_strings(&root, false, &mut strings)?;
-
-    {
-        let stderr = io::stderr();
-        let mut stderr = stderr.lock();
-
-        writeln!(stderr, "StringFileInfo:").context("writing diagnostic output")?;
-        for (name, value) in &strings {
-            writeln!(stderr, "  VALUE {:?}, {:?}", name, value)
-                .context("writing diagnostic output")?;
-        }
-    }
-
-    if let Some((_, value)) = strings.iter().find(|(name, _)| name == &key) {
+    if let Some(row) = rows.first() {
         let stdout = io::stdout();
         let mut stdout = stdout.lock();
-        writeln!(stdout, "{value}").context("writing requested value to stdout")?;
-        Ok(0)
-    } else {
-        eprintln!("String key not found: {key}");
-        println!();
-        Ok(4)
+        writeln!(stdout, "{}", row.value)
+            .context("writing value to stdout")?;
+        return Ok(0);
     }
+    eprintln!("No value found for key: {key}");
+    Ok(4)
 }
 
-/// Runs the utility and maps usage and operational errors to distinct exit codes.
 fn main() -> ExitCode {
     match run() {
-        Ok(status) => ExitCode::from(status),
+        Ok(code) => ExitCode::from(code),
         Err(error) => {
             eprintln!("{error:#}");
-
-            if error.downcast_ref::<UsageError>().is_some() {
-                ExitCode::from(2)
-            } else {
-                ExitCode::from(1)
-            }
+            ExitCode::from(1)
         }
     }
 }
